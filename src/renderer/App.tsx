@@ -1,42 +1,24 @@
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import {
-  Archive,
   ArrowLeft,
   Check,
   ChevronDown,
   ChevronRight,
-  Circle,
-  Clock3,
-  Cpu,
-  ExternalLink,
   FileText,
   Folder,
   FolderPlus,
-  GitBranch,
-  Globe2,
-  History,
   ListFilter,
   MessageSquare,
-  Mic,
   Monitor,
   MoreHorizontal,
   Package,
-  Paperclip,
   PanelRight,
   Play,
-  Plus,
-  RefreshCcw,
-  Search,
   Settings,
   Shield,
-  SlidersHorizontal,
-  Sparkles,
   Square,
-  Terminal,
-  Undo2,
-  X,
-  Zap
+  X
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { AppSnapshot, ClientEvent, PendingApproval, ProjectRecord, ThreadSummary, TranscriptItem } from "../shared/ipc.js";
@@ -53,32 +35,14 @@ type ViewState = {
 };
 
 type SettingsSection =
-  | "General"
-  | "Appearance"
   | "Configuration"
-  | "Personalization"
   | "MCP servers"
-  | "Git"
-  | "Environments"
-  | "Worktrees"
-  | "Browser use"
-  | "Computer use"
-  | "Archived chats"
-  | "Usage";
+  | "Environments";
 
 const settingsSections: Array<{ name: SettingsSection; icon: LucideIcon }> = [
-  { name: "General", icon: Settings },
-  { name: "Appearance", icon: Sparkles },
   { name: "Configuration", icon: Shield },
-  { name: "Personalization", icon: SlidersHorizontal },
   { name: "MCP servers", icon: Package },
-  { name: "Git", icon: GitBranch },
-  { name: "Environments", icon: Monitor },
-  { name: "Worktrees", icon: ExternalLink },
-  { name: "Browser use", icon: Globe2 },
-  { name: "Computer use", icon: Cpu },
-  { name: "Archived chats", icon: Archive },
-  { name: "Usage", icon: History }
+  { name: "Environments", icon: Monitor }
 ];
 
 export function App() {
@@ -95,11 +59,10 @@ export function App() {
   const [composer, setComposer] = useState("");
   const [busy, setBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>("General");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("Configuration");
+  const [settingsOutput, setSettingsOutput] = useState<{ title: string; text: string } | null>(null);
   const [rightPaneOpen, setRightPaneOpen] = useState(true);
-  const [plusOpen, setPlusOpen] = useState(false);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
-  const [modelMenuOpen, setModelMenuOpen] = useState(false);
 
   useEffect(() => {
     void window.codexLinux.getSnapshot().then((snapshot) => setState((prior) => ({ ...prior, snapshot, activeTurns: snapshot.activeTurns })));
@@ -220,23 +183,6 @@ export function App() {
     await refreshThreads();
   }
 
-  function appendSystemItem(title: string, value: unknown) {
-    setState((prior) => ({
-      ...prior,
-      transcript: [
-        ...prior.transcript,
-        {
-          id: `${title}-${Date.now()}`,
-          threadId: "system",
-          kind: "event",
-          title,
-          text: typeof value === "string" ? value : JSON.stringify(value, null, 2),
-          createdAt: Date.now()
-        }
-      ]
-    }));
-  }
-
   const approval = state.approvals[0] ?? null;
 
   if (settingsOpen) {
@@ -246,11 +192,21 @@ export function App() {
         setActive={setSettingsSection}
         snapshot={state.snapshot}
         projects={state.snapshot?.projects ?? []}
-        archivedThreads={state.threads}
+        output={settingsOutput}
         onBack={() => setSettingsOpen(false)}
         onOpenProject={openProject}
-        onReadConfig={() => void window.codexLinux.readConfig().then((config) => appendSystemItem("Config", config))}
-        onListMcp={() => void window.codexLinux.listMcpServers().then((servers) => appendSystemItem("MCP servers", servers))}
+        onReadConfig={() =>
+          void window.codexLinux
+            .readConfig()
+            .then((config) => setSettingsOutput({ title: "Effective config", text: stringify(config) }))
+            .catch((error) => setSettingsOutput({ title: "Effective config error", text: (error as Error).message }))
+        }
+        onListMcp={() =>
+          void window.codexLinux
+            .listMcpServers()
+            .then((servers) => setSettingsOutput({ title: "MCP server status", text: stringify(servers) }))
+            .catch((error) => setSettingsOutput({ title: "MCP server error", text: (error as Error).message }))
+        }
       />
     );
   }
@@ -282,12 +238,6 @@ export function App() {
             )}
           </div>
           <div className="titlebar-actions">
-            {hasConversation && (
-              <button className="diff-chip">
-                <span>+913</span>
-                <span>-81</span>
-              </button>
-            )}
             <button className="ghost-icon" title="Toggle inspector" onClick={() => setRightPaneOpen((open) => !open)}>
               <PanelRight size={16} />
             </button>
@@ -332,13 +282,9 @@ export function App() {
             busy={busy}
             running={turnRunning}
             activeProject={activeProject}
-            plusOpen={plusOpen}
             projectMenuOpen={projectMenuOpen}
-            modelMenuOpen={modelMenuOpen}
             projects={state.snapshot?.projects ?? []}
-            onTogglePlus={() => setPlusOpen((open) => !open)}
             onToggleProjectMenu={() => setProjectMenuOpen((open) => !open)}
-            onToggleModelMenu={() => setModelMenuOpen((open) => !open)}
             onProjectSelect={(project) => {
               setProjectMenuOpen(false);
               void activateProject(project);
@@ -406,27 +352,12 @@ function Sidebar({
           <MessageSquare size={16} />
           New chat
         </button>
-        <button disabled title="Coming soon">
-          <Search size={16} />
-          Search
-        </button>
-        <button disabled title="Coming soon">
-          <Package size={16} />
-          Plugins
-        </button>
-        <button disabled title="Coming soon">
-          <Clock3 size={16} />
-          Automations
-        </button>
       </nav>
 
       <section className="sidebar-section">
         <div className="sidebar-heading">
           <span>Projects</span>
           <div>
-            <button className="mini-icon" title="Coming soon" disabled>
-              <RefreshCcw size={13} />
-            </button>
             <button className="mini-icon" title="Filter" onClick={onToggleArchived}>
               <ListFilter size={13} className={archived ? "active-mini" : ""} />
             </button>
@@ -463,14 +394,9 @@ function Sidebar({
       <section className="sidebar-section chat-section">
         <div className="sidebar-heading">
           <span>Chats</span>
-          <div>
-            <button className="mini-icon">
-              <ListFilter size={13} />
-            </button>
-            <button className="mini-icon" onClick={onNewThread}>
-              <MessageSquare size={13} />
-            </button>
-          </div>
+          <button className="mini-icon" onClick={onNewThread}>
+            <MessageSquare size={13} />
+          </button>
         </div>
         {threads.slice(0, 5).map((thread) => (
           <button key={thread.id} className={thread.id === selectedThreadId ? "chat-row active" : "chat-row"} onClick={() => onSelectThread(thread.id)}>
@@ -494,13 +420,9 @@ function Composer({
   busy,
   running,
   activeProject,
-  plusOpen,
   projectMenuOpen,
-  modelMenuOpen,
   projects,
-  onTogglePlus,
   onToggleProjectMenu,
-  onToggleModelMenu,
   onProjectSelect,
   onOpenProject,
   onSend,
@@ -511,13 +433,9 @@ function Composer({
   busy: boolean;
   running: boolean;
   activeProject: ProjectRecord | null;
-  plusOpen: boolean;
   projectMenuOpen: boolean;
-  modelMenuOpen: boolean;
   projects: ProjectRecord[];
-  onTogglePlus(): void;
   onToggleProjectMenu(): void;
-  onToggleModelMenu(): void;
   onProjectSelect(project: ProjectRecord): void;
   onOpenProject(): void;
   onSend(): void;
@@ -535,71 +453,16 @@ function Composer({
               onSend();
             }
           }}
-          placeholder="Ask Codex anything. @ to use plugins or mention files"
+          placeholder="Ask Codex anything"
         />
         <div className="composer-toolbar">
           <div className="toolbar-left">
-            <div className="menu-anchor">
-              <button className="round-icon" onClick={onTogglePlus}>
-                <Plus size={18} />
-              </button>
-              {plusOpen && (
-                <div className="floating-menu plus-menu">
-                  <button disabled>
-                    <Paperclip size={15} />
-                    Add photos & files
-                  </button>
-                  <button disabled>
-                    <SlidersHorizontal size={15} />
-                    Plan mode
-                    <span className="switch off" />
-                  </button>
-                  <button disabled>
-                    <Package size={15} />
-                    Plugins
-                    <ChevronRight size={14} />
-                  </button>
-                </div>
-              )}
-            </div>
-            <button className="auto-review">
+            <span className="auto-review">
               <Shield size={14} />
               Auto-review
-              <ChevronDown size={13} />
-            </button>
+            </span>
           </div>
           <div className="toolbar-right">
-            <div className="menu-anchor">
-              <button className="model-pill" onClick={onToggleModelMenu}>
-                <Zap size={14} />
-                5.5 High
-                <ChevronDown size={13} />
-              </button>
-              {modelMenuOpen && (
-                <div className="floating-menu model-menu">
-                  <span className="menu-label">Intelligence</span>
-                  {["Low", "Medium", "High", "Extra High"].map((item) => (
-                    <button key={item} disabled>
-                      {item}
-                      {item === "High" && <Check size={14} />}
-                    </button>
-                  ))}
-                  <div className="menu-separator" />
-                  <button disabled>
-                    <Zap size={14} />
-                    GPT-5.5
-                    <ChevronRight size={14} />
-                  </button>
-                  <button disabled>
-                    Speed
-                    <ChevronRight size={14} />
-                  </button>
-                </div>
-              )}
-            </div>
-            <button className="ghost-icon" disabled title="Coming soon">
-              <Mic size={15} />
-            </button>
             <button className="send-round" onClick={running ? onInterrupt : onSend} disabled={!running && (busy || !value.trim())}>
               {running ? <Square size={15} /> : <Play size={17} />}
             </button>
@@ -615,10 +478,6 @@ function Composer({
           </button>
           {projectMenuOpen && (
             <div className="floating-menu project-menu">
-              <label>
-                <Search size={14} />
-                <input placeholder="Search projects" />
-              </label>
               {projects.map((project) => (
                 <button key={project.id} onClick={() => onProjectSelect(project)}>
                   <Folder size={15} />
@@ -650,17 +509,6 @@ function TranscriptRow({ item }: { item: TranscriptItem }) {
         {(item.status || item.truncated) && <small>{item.truncated ? "visible output truncated" : item.status}</small>}
       </div>
       <div className="message-body">{looksLikeCode(text) ? <pre>{text}</pre> : <p>{text}</p>}</div>
-      <div className="message-actions">
-        <button>
-          <Paperclip size={14} />
-        </button>
-        <button>
-          <Check size={14} />
-        </button>
-        <button>
-          <GitBranch size={14} />
-        </button>
-      </div>
     </article>
   );
 }
@@ -686,14 +534,7 @@ function Inspector({
           <ListFilter size={15} />
           Summary
         </button>
-        <button>
-          <Plus size={15} />
-        </button>
       </div>
-      <section>
-        <h3>Progress</h3>
-        <p>Progress displayed for longer responses</p>
-      </section>
       <section>
         <h3>Artifacts</h3>
         {artifacts.length === 0 ? (
@@ -706,13 +547,6 @@ function Inspector({
             </div>
           ))
         )}
-      </section>
-      <section>
-        <h3>Sources</h3>
-        <div className="artifact-row">
-          <Globe2 size={15} />
-          Web search
-        </div>
       </section>
       <section>
         <h3>Runtime</h3>
@@ -744,7 +578,7 @@ function SettingsShell({
   setActive,
   snapshot,
   projects,
-  archivedThreads,
+  output,
   onBack,
   onOpenProject,
   onReadConfig,
@@ -754,7 +588,7 @@ function SettingsShell({
   setActive(section: SettingsSection): void;
   snapshot: AppSnapshot | null;
   projects: ProjectRecord[];
-  archivedThreads: ThreadSummary[];
+  output: { title: string; text: string } | null;
   onBack(): void;
   onOpenProject(): void;
   onReadConfig(): void;
@@ -782,7 +616,7 @@ function SettingsShell({
         </nav>
       </aside>
       <section className="settings-content">
-        <SettingsContent active={active} snapshot={snapshot} projects={projects} archivedThreads={archivedThreads} onOpenProject={onOpenProject} onReadConfig={onReadConfig} onListMcp={onListMcp} />
+        <SettingsContent active={active} snapshot={snapshot} projects={projects} output={output} onOpenProject={onOpenProject} onReadConfig={onReadConfig} onListMcp={onListMcp} />
       </section>
     </main>
   );
@@ -792,7 +626,7 @@ function SettingsContent({
   active,
   snapshot,
   projects,
-  archivedThreads,
+  output,
   onOpenProject,
   onReadConfig,
   onListMcp
@@ -800,83 +634,27 @@ function SettingsContent({
   active: SettingsSection;
   snapshot: AppSnapshot | null;
   projects: ProjectRecord[];
-  archivedThreads: ThreadSummary[];
+  output: { title: string; text: string } | null;
   onOpenProject(): void;
   onReadConfig(): void;
   onListMcp(): void;
 }) {
-  if (active === "General") {
-    return (
-      <SettingsPage title="General">
-        <SettingGroup title="Work mode">
-          <div className="choice-grid">
-            <Choice selected icon={<Terminal size={16} />} title="For coding" text="More technical responses and control" />
-            <Choice icon={<MessageSquare size={16} />} title="For everyday work" text="Same power, less technical detail" />
-          </div>
-        </SettingGroup>
-        <SettingGroup title="Permissions">
-          <SettingRow title="Default permissions" text="By default, Codex can read and edit files in its workspace. It can ask for additional access when needed." control={<Switch on />} />
-          <SettingRow title="Auto-review" text="Codex can review requests for additional access. Auto-review can make mistakes." control={<Switch on />} />
-          <SettingRow title="Full access" text="Allows edits anywhere and commands with network, hidden behind an advanced trust gate." control={<Switch on={false} />} />
-        </SettingGroup>
-        <SettingGroup title="General">
-          <SettingRow title="Default open destination" text="Where files and folders open by default" control={<Pill>VS Code</Pill>} />
-          <SettingRow title="Language" text="Language for the app UI" control={<Pill>Auto Detect</Pill>} />
-          <SettingRow title="Prevent sleep while running" text="Keep your computer awake while Codex is running a chat" control={<Switch on />} />
-          <SettingRow title="Suggested prompts" text="Suggest what to do next by searching project files and connected apps" control={<Switch on />} />
-        </SettingGroup>
-      </SettingsPage>
-    );
-  }
-
-  if (active === "Appearance") {
-    return (
-      <SettingsPage title="Appearance">
-        <SettingGroup title="Theme">
-          <div className="theme-preview">
-            <pre>{`1 const themePreview = {\n2   surface: "sidebar",\n3   accent: "#339CFF",\n4   contrast: 68,\n5 };`}</pre>
-            <pre>{`1 const themePreview = {\n2   surface: "sidebar-elevated",\n3   accent: "#0ea5e9",\n4   contrast: 72,\n5 };`}</pre>
-          </div>
-          <SettingRow title="Light theme" text="Use light, dark, or match your system" control={<Pill>Codex</Pill>} />
-          <SettingRow title="Accent" text="Primary action color" control={<Pill>#339CFF</Pill>} />
-          <SettingRow title="Translucent sidebar" text="Match the official desktop feel" control={<Switch on />} />
-          <SettingRow title="Contrast" text="Readable dark surfaces" control={<input className="range" type="range" defaultValue={60} />} />
-        </SettingGroup>
-      </SettingsPage>
-    );
-  }
+  const configOutput = output && output.title.toLowerCase().includes("config") ? output : null;
+  const mcpOutput = output && output.title.toLowerCase().includes("mcp") ? output : null;
 
   if (active === "Configuration") {
     return (
-      <SettingsPage title="Configuration" subtitle="Configure approval policy and sandbox settings.">
-        <SettingGroup title="Custom config.toml settings">
-          <SettingRow title="Approval policy" text="Choose when Codex asks for approval" control={<Pill>On request</Pill>} />
-          <SettingRow title="Sandbox settings" text="Choose how much Codex can do when running commands" control={<Pill>Workspace write</Pill>} />
+      <SettingsPage title="Configuration" subtitle="Current Codex runtime state and App Server-backed configuration.">
+        <SettingGroup title="Runtime">
+          <SettingRow title="Server" text={snapshot?.server.message} control={<Pill>{snapshot?.server.state ?? "Unknown"}</Pill>} />
+          <SettingRow title="Codex version" text={snapshot?.binary?.path ?? "No managed binary resolved yet"} control={<Pill>{snapshot?.binary?.version ?? "Missing"}</Pill>} />
+          <SettingRow title="Binary source" text={snapshot?.binary?.compatible === false ? "Version is blocked by compatibility policy" : undefined} control={<Pill>{snapshot?.binary?.source ?? "Unknown"}</Pill>} />
+          <SettingRow title="Sandbox health" text={snapshot?.sandbox.details.join(" ") || snapshot?.sandbox.installHint} control={<Pill>{snapshot?.sandbox.status ?? "Unknown"}</Pill>} />
+          <SettingRow title="Account" text={snapshot?.account?.requiresOpenaiAuth ? "OpenAI authentication required" : undefined} control={<Pill>{snapshot?.account?.label ?? "Unknown"}</Pill>} />
+        </SettingGroup>
+        <SettingGroup title="Config">
           <SettingRow title="Effective config" text="Read current configuration through App Server" control={<button onClick={onReadConfig}>Read config</button>} />
-        </SettingGroup>
-        <SettingGroup title="Workspace Dependencies">
-          <SettingRow title="Current version" text="Bundled Codex dependency" control={<Pill>{snapshot?.binary?.version ?? "Missing"}</Pill>} />
-          <SettingRow title="Codex dependencies" text="Allow Codex to expose bundled Node.js and Python tools" control={<Switch on />} />
-          <SettingRow title="Diagnose issues" text="Checks the current bundle and records diagnostic logs" control={<button disabled>Diagnose</button>} />
-        </SettingGroup>
-      </SettingsPage>
-    );
-  }
-
-  if (active === "Personalization") {
-    return (
-      <SettingsPage title="Personalization">
-        <SettingGroup>
-          <SettingRow title="Personality" text="Choose a default tone for Codex responses" control={<Pill>Pragmatic</Pill>} />
-        </SettingGroup>
-        <SettingGroup title="Custom instructions">
-          <textarea className="settings-textarea" placeholder="Add your custom instructions..." />
-          <button className="save-button">Save</button>
-        </SettingGroup>
-        <SettingGroup title="Memory">
-          <SettingRow title="Enable memories" text="Generate new memories from chats and bring them into new chats" control={<Switch on />} />
-          <SettingRow title="Chronicle research preview" text="Augment memories with screen context" control={<Switch on={false} />} />
-          <SettingRow title="Reset memories" text="Delete all Codex memories" control={<button className="danger">Reset</button>} />
+          {configOutput && <OutputBlock output={configOutput} />}
         </SettingGroup>
       </SettingsPage>
     );
@@ -884,29 +662,10 @@ function SettingsContent({
 
   if (active === "MCP servers") {
     return (
-      <SettingsPage title="MCP servers" subtitle="Connect external tools and data sources.">
+      <SettingsPage title="MCP servers" subtitle="Current MCP server status from App Server.">
         <SettingGroup title="Servers">
           <SettingRow title="Configured servers" text="Read current MCP status through App Server" control={<button onClick={onListMcp}>Refresh</button>} />
-          <SettingRow title="No MCP servers connected" control={<button disabled>Add server</button>} />
-        </SettingGroup>
-      </SettingsPage>
-    );
-  }
-
-  if (active === "Git") {
-    return (
-      <SettingsPage title="Git">
-        <SettingGroup>
-          <SettingRow title="Branch prefix" text="Prefix used when creating new branches in Codex" control={<Pill>codex/</Pill>} />
-          <SettingRow title="Pull request merge method" text="Choose how Codex merges pull requests" control={<Segmented values={["Merge", "Squash"]} selected="Merge" />} />
-          <SettingRow title="Create draft pull requests" text="Use draft pull requests by default when creating PRs from Codex" control={<Switch on />} />
-          <SettingRow title="Automatically delete old worktrees" text="Recommended for most users" control={<Switch on />} />
-        </SettingGroup>
-        <SettingGroup title="Commit instructions">
-          <textarea className="settings-textarea short" placeholder="Add commit message guidance..." />
-        </SettingGroup>
-        <SettingGroup title="Pull request instructions">
-          <textarea className="settings-textarea short" placeholder="Add pull request guidance..." />
+          {mcpOutput && <OutputBlock output={mcpOutput} />}
         </SettingGroup>
       </SettingsPage>
     );
@@ -914,55 +673,16 @@ function SettingsContent({
 
   if (active === "Environments") {
     return (
-      <SettingsPage title="Environments" subtitle="Local environments tell Codex how to set up worktrees for a project.">
-        <SettingGroup title="Select a project">
-          {projects.map((project) => (
-            <SettingRow key={project.id} title={project.name} text={project.trust} control={<button>+</button>} />
-          ))}
+      <SettingsPage title="Environments" subtitle="Projects known to this desktop client.">
+        <SettingGroup title="Projects">
+          {projects.length === 0 ? <SettingRow title="No projects" text="Open a project to start a Codex workspace." /> : projects.map((project) => <SettingRow key={project.id} title={project.name} text={project.path} control={<Pill>{project.trust}</Pill>} />)}
           <button onClick={onOpenProject}>Add project</button>
         </SettingGroup>
       </SettingsPage>
     );
   }
 
-  if (active === "Worktrees") {
-    return (
-      <SettingsPage title="Worktrees">
-        <SettingGroup title={snapshot?.activeProject?.path ?? "No active project"}>
-          {archivedThreads.slice(0, 4).map((thread) => (
-            <SettingRow key={thread.id} title="Worktree" text={thread.preview || thread.name || thread.id} control={<button className="danger">Delete</button>} />
-          ))}
-          {archivedThreads.length === 0 && <SettingRow title="No worktrees" text="Worktrees will appear after Codex creates branch-backed environments." />}
-        </SettingGroup>
-      </SettingsPage>
-    );
-  }
-
-  if (active === "Usage") {
-    return (
-      <SettingsPage title="Usage">
-        <SettingGroup title="General usage limits">
-          <UsageRow title="5 hour usage limit" text="Resets later today" value="96% left" />
-          <UsageRow title="Weekly usage limit" text="Resets weekly" value="83% left" />
-        </SettingGroup>
-        <SettingGroup title="GPT-5.5 usage limits">
-          <UsageRow title="5 hour usage limit" text="Resets later today" value="100% left" />
-          <UsageRow title="Weekly usage limit" text="Resets weekly" value="100% left" />
-        </SettingGroup>
-        <SettingGroup title="Credit">
-          <SettingRow title="0 credit remaining" text="Use credit to send messages when you reach usage limits." control={<button disabled>Purchase</button>} />
-        </SettingGroup>
-      </SettingsPage>
-    );
-  }
-
-  return (
-    <SettingsPage title={active}>
-      <SettingGroup>
-        <SettingRow title={`${active} is unavailable`} text="This surface is marked unavailable until the matching App Server capability exists." control={<Pill>Unavailable</Pill>} />
-      </SettingGroup>
-    </SettingsPage>
-  );
+  return null;
 }
 
 function SettingsPage({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
@@ -998,51 +718,16 @@ function SettingRow({ title, text, control }: { title: string; text?: string; co
   );
 }
 
-function UsageRow({ title, text, value }: { title: string; text: string; value: string }) {
-  return (
-    <div className="setting-row">
-      <div>
-        <strong>{title}</strong>
-        <span>{text}</span>
-      </div>
-      <div className="usage-meter">
-        <span />
-        <strong>{value}</strong>
-      </div>
-    </div>
-  );
-}
-
-function Choice({ selected, icon, title, text }: { selected?: boolean; icon: ReactNode; title: string; text: string }) {
-  return (
-    <div className={selected ? "choice selected" : "choice"}>
-      {icon}
-      <div>
-        <strong>{title}</strong>
-        <span>{text}</span>
-      </div>
-      <Circle size={16} />
-    </div>
-  );
-}
-
-function Switch({ on = false }: { on?: boolean }) {
-  return <span className={on ? "switch on read-only" : "switch read-only"} title="Read-only preview" />;
-}
-
 function Pill({ children }: { children: ReactNode }) {
   return <span className="settings-pill">{children}</span>;
 }
 
-function Segmented({ values, selected }: { values: string[]; selected: string }) {
+function OutputBlock({ output }: { output: { title: string; text: string } }) {
   return (
-    <span className="segmented">
-      {values.map((value) => (
-        <span key={value} className={value === selected ? "selected" : ""}>
-          {value}
-        </span>
-      ))}
-    </span>
+    <div className="settings-output">
+      <strong>{output.title}</strong>
+      <pre>{output.text}</pre>
+    </div>
   );
 }
 
@@ -1173,4 +858,8 @@ function relativeAge(timestamp: number): string {
   if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
   if (diff < 604800) return `${Math.floor(diff / 86400)}d`;
   return `${Math.floor(diff / 604800)}w`;
+}
+
+function stringify(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
