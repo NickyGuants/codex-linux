@@ -1,0 +1,57 @@
+{
+  "name": "codex-linux-desktop",
+  "version": "1.0.0",
+  "description": "Community Linux desktop client for Codex app-server.",
+  "private": true,
+  "type": "module",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
+    "build": "tsc -p tsconfig.main.json && mkdir -p dist/preload && cp src/preload/preload.cjs dist/preload/preload.cjs && vite build",
+    "test": "vitest run",
+    "smoke:app-server": "node scripts/smoke-app-server.mjs",
+    "smoke:electron": "CODEX_DESKTOP_SMOKE=1 electron .",
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "package": "pnpm build && electron-builder --linux AppImage deb rpm tar.gz",
+    "fetch:codex:host": "node scripts/fetch-codex.mjs --target host --out resources/codex",
+    "fetch:codex:linux:x64": "node scripts/fetch-codex.mjs --target linux-x64 --out resources/codex",
+    "fetch:codex:linux:arm64": "node scripts/fetch-codex.mjs --target linux-arm64 --out resources/codex",
+    "generate:types": "resources/codex app-server generate-ts --out ./src/protocol/generated && resources/codex app-server generate-json-schema --out ./schemas"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "^5.1.0",
+    "lucide-react": "^0.468.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "concurrently": "^9.1.0",
+    "electron": "^41.0.0",
+    "electron-builder": "^26.0.0",
+    "typescript": "^5.8.0",
+    "vite": "^7.0.0",
+    "vitest": "^4.0.0",
+    "wait-on": "^8.0.0"
+  },
+  "build": {
+    "appId": "dev.guantai.CodexLinux",
+    "productName": "Codex Linux Desktop",
+    "files": [
+      "dist/**",
+      "package.json",
+      "resources/**"
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb",
+        "rpm",
+        "tar.gz"
+      ],
+      "category": "Development"
+    }
+  }
+}
