@@ -69,7 +69,7 @@ function createWindow(): void {
   if (process.env.CODEX_DESKTOP_SMOKE === "1") {
     window.webContents.once("did-finish-load", () => {
       void window.webContents
-        .executeJavaScript("Boolean(window.codexLinux && document.querySelector('.app-shell'))")
+        .executeJavaScript("Boolean(window.codexLinux && document.querySelector('.mac-shell, .settings-shell'))")
         .then((ok) => {
           console.log(ok ? "Electron smoke passed: preload and renderer loaded" : "Electron smoke failed: renderer contract missing");
           app.exit(ok ? 0 : 1);
