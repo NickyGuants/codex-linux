@@ -54,7 +54,7 @@ function createWindow(): void {
   desktopApp.registerWindow(window);
 
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (isSafeExternalUrl(url)) {
+    if (isAllowedAppUrl(url)) {
       void shell.openExternal(url);
     }
     return { action: "deny" };
@@ -82,10 +82,10 @@ function createWindow(): void {
   }
 }
 
-function isSafeExternalUrl(value: string): boolean {
+function isAllowedAppUrl(value: string): boolean {
   try {
     const url = new URL(value);
-    return url.protocol === "https:";
+    return url.protocol === "https:" && /(^|\.)((openai|auth0)\.com|developers\.openai\.com|help\.openai\.com|platform\.openai\.com|chatgpt\.com)$/.test(url.hostname);
   } catch {
     return false;
   }

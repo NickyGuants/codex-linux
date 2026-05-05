@@ -17,6 +17,8 @@ export type BinaryInfo = {
   version: string;
   source: "bundled" | "system" | "explicit";
   warnings: string[];
+  compatible: boolean;
+  unverified: boolean;
 };
 
 export type SandboxHealth = {
@@ -53,6 +55,7 @@ export type TranscriptItem = {
   text: string;
   status?: "running" | "done" | "error";
   createdAt: number;
+  truncated?: boolean;
 };
 
 export type PendingApproval = {
@@ -67,6 +70,10 @@ export type PendingApproval = {
   cwd?: string;
   grantRoot?: string;
   network?: unknown;
+  networkHost?: string;
+  networkProtocol?: string;
+  diff?: string;
+  diffMissing?: boolean;
   params: unknown;
   receivedAt: number;
 };
@@ -76,6 +83,7 @@ export type ApprovalDecision = "accept" | "acceptForSession" | "decline" | "canc
 export type AccountState = {
   authenticated: boolean;
   label: string;
+  requiresOpenaiAuth?: boolean;
   raw?: unknown;
 };
 
@@ -87,6 +95,7 @@ export type AppSnapshot = {
   sandbox: SandboxHealth;
   server: AppServerStatus;
   account: AccountState | null;
+  activeTurns: Record<string, string>;
 };
 
 export type ClientEvent =
@@ -100,6 +109,7 @@ export type ClientEvent =
   | { type: "approval-resolved"; requestId: number | string }
   | { type: "notification"; method: string; params: unknown }
   | { type: "account"; account: AccountState | null }
+  | { type: "active-turns"; activeTurns: Record<string, string> }
   | { type: "error"; message: string };
 
 export type OpenProjectResult = {
@@ -123,6 +133,7 @@ export type CodexDesktopApi = {
   getSnapshot(): Promise<AppSnapshot>;
   openProject(): Promise<OpenProjectResult>;
   trustProject(projectId: string, trust: ProjectTrust): Promise<ProjectRecord>;
+  activateProject(projectId: string): Promise<ProjectRecord>;
   listThreads(projectId: string, archived?: boolean): Promise<ThreadSummary[]>;
   startThread(projectId: string): Promise<{ threadId: string; thread: unknown }>;
   resumeThread(threadId: string, projectId: string): Promise<unknown>;

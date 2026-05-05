@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { app } from "electron";
 import type { BinaryInfo } from "../../shared/ipc.js";
-import { parseCodexVersion } from "../../shared/version.js";
+import { compareSemver, isPrerelease, MIN_CODEX_VERSION, parseCodexVersion, TESTED_CODEX_VERSION } from "../../shared/version.js";
 
 const execFileAsync = promisify(execFile);
 const sanitizedPath = ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"].join(path.delimiter);
@@ -60,13 +60,27 @@ async function validateCandidate(
     }
     throw new Error(`Unable to parse Codex version from ${resolved}`);
   }
+  applyCompatibilityGate(stdoutVersion, warnings);
 
   return {
     path: resolved,
     version: stdoutVersion,
     source,
-    warnings
+    warnings,
+    compatible: true,
+    unverified: compareSemver(stdoutVersion, TESTED_CODEX_VERSION) > 0 || isPrerelease(stdoutVersion)
   };
+}
+
+function applyCompatibilityGate(version: string, warnings: string[]): void {
+  if (compareSemver(version, MIN_CODEX_VERSION) < 0) {
+    throw new Error(`Codex ${version} is below the minimum supported version ${MIN_CODEX_VERSION}.`);
+  }
+  if (compareSemver(version, TESTED_CODEX_VERSION) > 0 || isPrerelease(version)) {
+    warnings.push(
+      `Running unverified Codex version ${version}. Tested version is ${TESTED_CODEX_VERSION}; experimental features remain disabled.`
+    );
+  }
 }
 
 async function rejectWorldWritable(file: string): Promise<void> {

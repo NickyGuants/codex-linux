@@ -26,6 +26,9 @@ import type { ThreadStartResponse } from "../protocol/generated/v2/ThreadStartRe
 import type { ThreadListResponse } from "../protocol/generated/v2/ThreadListResponse.js";
 import type { ThreadResumeResponse } from "../protocol/generated/v2/ThreadResumeResponse.js";
 import type { TurnStartResponse } from "../protocol/generated/v2/TurnStartResponse.js";
+import type { GetAccountResponse } from "../protocol/generated/v2/GetAccountResponse.js";
+import type { AskForApproval } from "../protocol/generated/v2/AskForApproval.js";
+import type { SandboxMode } from "../protocol/generated/v2/SandboxMode.js";
 
 export class CodexDesktopApp {
   private readonly projects = new ProjectStore();
@@ -43,8 +46,13 @@ export class CodexDesktopApp {
   private account: AccountState | null = null;
   private threads: ThreadSummary[] = [];
   private pendingApprovals = new Map<string | number, PendingApproval>();
+  private activeTurns = new Map<string, string>();
+  private filePatches = new Map<string, string>();
   private eventQueue: ClientEvent[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
+  private restartAttempts = 0;
+  private stableTimer: NodeJS.Timeout | null = null;
+  private shuttingDown = false;
 
   async init(): Promise<void> {
     await this.projects.load();
@@ -64,7 +72,8 @@ export class CodexDesktopApp {
       binary: this.binary,
       sandbox: this.sandbox,
       server: this.server,
-      account: this.account
+      account: this.account,
+      activeTurns: Object.fromEntries(this.activeTurns)
     };
   }
 
@@ -88,6 +97,12 @@ export class CodexDesktopApp {
     return project;
   }
 
+  async activateProject(projectId: string): Promise<ProjectRecord> {
+    const project = await this.projects.activate(projectId);
+    this.emit({ type: "project-list", projects: this.projects.list(), activeProject: project });
+    return project;
+  }
+
   async listThreads(projectId: string, archived = false): Promise<ThreadSummary[]> {
     const project = this.projects.get(projectId);
     const response = (await this.request("thread/list", {
@@ -103,12 +118,13 @@ export class CodexDesktopApp {
 
   async startThread(projectId: string): Promise<{ threadId: string; thread: unknown }> {
     const project = this.projects.get(projectId);
+    const policy = this.policyForProject(project);
     const response = (await this.request(
       "thread/start",
       {
         cwd: project.path,
-        approvalPolicy: "on-request",
-        sandbox: project.permissionMode === "read-only" ? "read-only" : "workspace-write",
+        approvalPolicy: policy.approvalPolicy,
+        sandbox: policy.sandbox,
         sessionStartSource: "startup"
       },
       true
@@ -120,9 +136,12 @@ export class CodexDesktopApp {
 
   async resumeThread(threadId: string, projectId: string): Promise<unknown> {
     const project = this.projects.get(projectId);
+    const policy = this.policyForProject(project);
     const response = (await this.request("thread/resume", {
       threadId,
       cwd: project.path,
+      approvalPolicy: policy.approvalPolicy,
+      sandbox: policy.sandbox,
       excludeTurns: false
     })) as ThreadResumeResponse;
     const maybeThread = response as unknown as { thread?: Thread };
@@ -150,17 +169,25 @@ export class CodexDesktopApp {
       },
       true
     )) as TurnStartResponse;
+    this.setActiveTurn(threadId, response.turn.id);
     return { threadId, turn: response.turn };
   }
 
-  async interruptTurn(threadId: string, turnId?: string): Promise<void> {
-    await this.request("turn/interrupt", { threadId, turnId: turnId ?? null }, true);
+  async interruptTurn(threadId: string): Promise<void> {
+    const turnId = this.activeTurns.get(threadId);
+    if (!turnId) {
+      throw new Error("No active turn to interrupt");
+    }
+    await this.request("turn/interrupt", { threadId, turnId }, true);
   }
 
   async approveRequest(requestId: string | number, decision: ApprovalDecision): Promise<void> {
     const approval = this.pendingApprovals.get(requestId);
     if (!approval || !this.client) {
       throw new Error("Unknown approval request");
+    }
+    if (approval.diffMissing && (decision === "accept" || decision === "acceptForSession")) {
+      throw new Error("Refusing to approve file changes before the diff is available");
     }
     this.client.respond(requestId, responseForApproval(approval.method, decision));
     this.pendingApprovals.delete(requestId);
@@ -181,10 +208,13 @@ export class CodexDesktopApp {
 
   async readAccount(): Promise<AccountState | null> {
     try {
-      const raw = await this.request("account/read", {});
+      const raw = (await this.request("account/read", {})) as Partial<GetAccountResponse> | null;
+      const account = raw && typeof raw === "object" ? (raw.account ?? null) : null;
+      const requiresOpenaiAuth = Boolean(raw && typeof raw === "object" && raw.requiresOpenaiAuth);
       this.account = {
-        authenticated: true,
-        label: accountLabel(raw),
+        authenticated: account !== null,
+        label: account ? accountLabel(account) : requiresOpenaiAuth ? "Sign in required" : "Not signed in",
+        requiresOpenaiAuth,
         raw
       };
     } catch (error) {
@@ -221,6 +251,11 @@ export class CodexDesktopApp {
   }
 
   async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    if (this.stableTimer) {
+      clearTimeout(this.stableTimer);
+      this.stableTimer = null;
+    }
     await this.client?.stop();
   }
 
@@ -237,6 +272,13 @@ export class CodexDesktopApp {
       this.setServer({ state: "starting", message: "Initializing App Server" });
       await this.client.initialize();
       this.setServer(this.sandbox.status === "degraded" ? { state: "degraded", message: "Sandbox degraded" } : { state: "ready" });
+      if (this.stableTimer) {
+        clearTimeout(this.stableTimer);
+      }
+      this.stableTimer = setTimeout(() => {
+        this.restartAttempts = 0;
+      }, 30_000);
+      this.stableTimer.unref();
       await this.readAccount();
       const active = this.projects.active();
       if (active) {
@@ -262,8 +304,26 @@ export class CodexDesktopApp {
         });
       }
     });
+    client.on("error", (error) => {
+      this.emitError(`App Server process error: ${error.message}`);
+    });
     client.on("exit", (code, signal) => {
+      if (this.client === client) {
+        this.client = null;
+      }
+      if (this.stableTimer) {
+        clearTimeout(this.stableTimer);
+        this.stableTimer = null;
+      }
+      if (this.activeTurns.size > 0) {
+        this.activeTurns.clear();
+        this.emit({ type: "active-turns", activeTurns: {} });
+      }
       this.setServer({ state: "crashed", message: `App Server exited ${code ?? signal ?? "unknown"}` });
+      if (!this.shuttingDown && this.restartAttempts < 1) {
+        this.restartAttempts += 1;
+        setTimeout(() => void this.startServer(), 1000).unref();
+      }
     });
   }
 
@@ -274,6 +334,12 @@ export class CodexDesktopApp {
 
     if (method === "thread/started" && params && typeof params === "object" && "thread" in params) {
       this.upsertThread(toThreadSummary((params as { thread: Thread }).thread));
+    }
+    if (method === "turn/started") {
+      const started = params as { threadId?: string; turn?: { id?: string } };
+      if (started.threadId && started.turn?.id) {
+        this.setActiveTurn(started.threadId, started.turn.id);
+      }
     }
     if (method === "item/agentMessage/delta" || method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") {
       const item = params as { threadId: string; turnId: string; itemId: string; delta: string };
@@ -302,6 +368,13 @@ export class CodexDesktopApp {
     }
     if (method === "item/fileChange/outputDelta" || method === "item/fileChange/patchUpdated") {
       const item = params as { threadId: string; turnId: string; itemId: string; delta?: string; patch?: string };
+      const key = patchKey(item.threadId, item.turnId, item.itemId);
+      if (item.patch !== undefined) {
+        this.filePatches.set(key, item.patch.slice(-200_000));
+      } else {
+        this.filePatches.set(key, `${this.filePatches.get(key) ?? ""}${item.delta ?? ""}`.slice(-200_000));
+      }
+      this.updatePendingFileApproval(item.threadId, item.turnId, item.itemId);
       this.emitTranscript({
         id: item.itemId,
         threadId: item.threadId,
@@ -314,6 +387,14 @@ export class CodexDesktopApp {
       });
     }
     if (method === "turn/completed") {
+      const completed = params as { threadId?: string };
+      if (completed.threadId) {
+        this.clearActiveTurn(completed.threadId);
+      }
+      const turnId = (params as { turn?: { id?: string } }).turn?.id;
+      if (completed.threadId && turnId) {
+        this.clearFilePatches(completed.threadId, turnId);
+      }
       this.emitTranscript({
         id: `turn-completed-${Date.now()}`,
         threadId: (params as { threadId?: string } | undefined)?.threadId ?? "unknown",
@@ -330,11 +411,18 @@ export class CodexDesktopApp {
         this.emit({ type: "approval-resolved", requestId: resolved.requestId });
       }
     }
+    if (method === "account/updated" || method === "account/login/completed") {
+      const login = params as { success?: boolean; error?: string | null } | undefined;
+      if (method === "account/login/completed" && login?.success === false && login.error) {
+        this.emitError(login.error);
+      }
+      void this.readAccount().catch((error) => this.emitError((error as Error).message));
+    }
   }
 
   private handleServerRequest(request: ServerRequest | { id: string | number; method: string; params?: unknown }): void {
     if (isApprovalRequest(request.method)) {
-      const approval = approvalFromRequest(request);
+      const approval = this.approvalFromRequest(request);
       this.pendingApprovals.set(request.id, approval);
       this.emit({ type: "approval", approval });
       return;
@@ -384,6 +472,90 @@ export class CodexDesktopApp {
       }
     }
   }
+
+  private policyForProject(project: ProjectRecord): { approvalPolicy: AskForApproval; sandbox: SandboxMode } {
+    if (project.trust === "untrusted") {
+      return { approvalPolicy: "untrusted", sandbox: "read-only" };
+    }
+    if (project.permissionMode === "read-only") {
+      return { approvalPolicy: "on-request", sandbox: "read-only" };
+    }
+    if (project.permissionMode === "full-access") {
+      if (this.sandbox.status !== "healthy") {
+        throw new Error("Full access is disabled until sandbox health is confirmed.");
+      }
+      return { approvalPolicy: "never", sandbox: "danger-full-access" };
+    }
+    return { approvalPolicy: "on-request", sandbox: "workspace-write" };
+  }
+
+  private setActiveTurn(threadId: string, turnId: string): void {
+    this.activeTurns.set(threadId, turnId);
+    this.emit({ type: "active-turns", activeTurns: Object.fromEntries(this.activeTurns) });
+  }
+
+  private clearActiveTurn(threadId: string): void {
+    if (this.activeTurns.delete(threadId)) {
+      this.emit({ type: "active-turns", activeTurns: Object.fromEntries(this.activeTurns) });
+    }
+  }
+
+  private approvalFromRequest(request: { id: string | number; method: string; params?: unknown }): PendingApproval {
+    const params = (request.params ?? {}) as {
+      threadId?: string;
+      turnId?: string;
+      itemId?: string;
+      reason?: string | null;
+      command?: string | string[] | null;
+      cwd?: string | null;
+      grantRoot?: string | null;
+      networkApprovalContext?: { host?: string; protocol?: string } | null;
+    };
+    const command = Array.isArray(params.command) ? params.command.join(" ") : params.command ?? undefined;
+    const network = params.networkApprovalContext ?? undefined;
+    const diff = params.threadId && params.turnId && params.itemId ? this.filePatches.get(patchKey(params.threadId, params.turnId, params.itemId)) : undefined;
+    const fileApproval = request.method === "item/fileChange/requestApproval" || request.method === "applyPatchApproval";
+    return {
+      requestId: request.id,
+      method: request.method,
+      threadId: params.threadId,
+      turnId: params.turnId,
+      itemId: params.itemId,
+      title: approvalTitle(request.method, network),
+      reason: params.reason ?? undefined,
+      command,
+      cwd: params.cwd ?? undefined,
+      grantRoot: params.grantRoot ?? undefined,
+      network,
+      networkHost: network?.host,
+      networkProtocol: network?.protocol,
+      diff,
+      diffMissing: fileApproval && !diff,
+      params: request.params,
+      receivedAt: Date.now()
+    };
+  }
+
+  private clearFilePatches(threadId: string, turnId: string): void {
+    const prefix = `${threadId}\u0000${turnId}\u0000`;
+    for (const key of this.filePatches.keys()) {
+      if (key.startsWith(prefix)) {
+        this.filePatches.delete(key);
+      }
+    }
+  }
+
+  private updatePendingFileApproval(threadId: string, turnId: string, itemId: string): void {
+    const diff = this.filePatches.get(patchKey(threadId, turnId, itemId));
+    if (!diff) return;
+    for (const [requestId, approval] of this.pendingApprovals) {
+      if (approval.threadId === threadId && approval.turnId === turnId && approval.itemId === itemId && approval.diffMissing) {
+        const updated = { ...approval, diff, diffMissing: false };
+        this.pendingApprovals.set(requestId, updated);
+        this.emit({ type: "approval", approval: updated });
+      }
+    }
+  }
 }
 
 function toThreadSummary(thread: Thread): ThreadSummary {
@@ -406,39 +578,15 @@ function isApprovalRequest(method: string): boolean {
   );
 }
 
-function approvalFromRequest(request: { id: string | number; method: string; params?: unknown }): PendingApproval {
-  const params = (request.params ?? {}) as {
-    threadId?: string;
-    turnId?: string;
-    itemId?: string;
-    reason?: string;
-    command?: string;
-    cwd?: string;
-    grantRoot?: string;
-    networkApprovalContext?: unknown;
-  };
-  return {
-    requestId: request.id,
-    method: request.method,
-    threadId: params.threadId,
-    turnId: params.turnId,
-    itemId: params.itemId,
-    title: approvalTitle(request.method, params.networkApprovalContext),
-    reason: params.reason,
-    command: params.command,
-    cwd: params.cwd,
-    grantRoot: params.grantRoot,
-    network: params.networkApprovalContext,
-    params: request.params,
-    receivedAt: Date.now()
-  };
-}
-
 function approvalTitle(method: string, network?: unknown): string {
   if (network) return "Network access request";
   if (method.includes("command") || method === "execCommandApproval") return "Command approval";
   if (method.includes("file") || method === "applyPatchApproval") return "File change approval";
   return "Approval request";
+}
+
+function patchKey(threadId: string, turnId: string, itemId: string): string {
+  return `${threadId}\u0000${turnId}\u0000${itemId}`;
 }
 
 function responseForApproval(method: string, decision: ApprovalDecision): unknown {

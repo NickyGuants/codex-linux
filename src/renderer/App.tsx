@@ -47,6 +47,7 @@ type ViewState = {
   selectedThreadId: string | null;
   transcript: TranscriptItem[];
   approvals: PendingApproval[];
+  activeTurns: Record<string, string>;
   archived: boolean;
   error: string | null;
 };
@@ -87,6 +88,7 @@ export function App() {
     selectedThreadId: null,
     transcript: [],
     approvals: [],
+    activeTurns: {},
     archived: false,
     error: null
   });
@@ -100,7 +102,7 @@ export function App() {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
 
   useEffect(() => {
-    void window.codexLinux.getSnapshot().then((snapshot) => setState((prior) => ({ ...prior, snapshot })));
+    void window.codexLinux.getSnapshot().then((snapshot) => setState((prior) => ({ ...prior, snapshot, activeTurns: snapshot.activeTurns })));
     const unsubscribe = window.codexLinux.onEvents((events) => {
       setState((prior) => reduceEvents(prior, events));
     });
@@ -115,6 +117,7 @@ export function App() {
   );
   const hasConversation = filteredTranscript.length > 0;
   const currentTitle = selectedThread?.name || selectedThread?.preview || "What should we work on?";
+  const turnRunning = state.selectedThreadId ? Boolean(state.activeTurns[state.selectedThreadId]) : false;
 
   async function openProject() {
     setBusy(true);
@@ -136,12 +139,13 @@ export function App() {
   }
 
   async function activateProject(project: ProjectRecord) {
+    const activated = await window.codexLinux.activateProject(project.id);
     const threads = await window.codexLinux.listThreads(project.id, state.archived);
     setState((prior) => ({
       ...prior,
       threads,
       selectedThreadId: threads[0]?.id ?? null,
-      snapshot: prior.snapshot ? { ...prior.snapshot, activeProject: project } : prior.snapshot
+      snapshot: prior.snapshot ? { ...prior.snapshot, activeProject: activated } : prior.snapshot
     }));
   }
 
@@ -326,6 +330,7 @@ export function App() {
             value={composer}
             setValue={setComposer}
             busy={busy}
+            running={turnRunning}
             activeProject={activeProject}
             plusOpen={plusOpen}
             projectMenuOpen={projectMenuOpen}
@@ -487,6 +492,7 @@ function Composer({
   value,
   setValue,
   busy,
+  running,
   activeProject,
   plusOpen,
   projectMenuOpen,
@@ -503,6 +509,7 @@ function Composer({
   value: string;
   setValue(value: string): void;
   busy: boolean;
+  running: boolean;
   activeProject: ProjectRecord | null;
   plusOpen: boolean;
   projectMenuOpen: boolean;
@@ -593,8 +600,8 @@ function Composer({
             <button className="ghost-icon">
               <Mic size={15} />
             </button>
-            <button className="send-round" onClick={busy ? onInterrupt : onSend} disabled={!busy && !value.trim()}>
-              {busy ? <Square size={15} /> : <Play size={17} />}
+            <button className="send-round" onClick={running ? onInterrupt : onSend} disabled={!running && (busy || !value.trim())}>
+              {running ? <Square size={15} /> : <Play size={17} />}
             </button>
           </div>
         </div>
@@ -640,7 +647,7 @@ function TranscriptRow({ item }: { item: TranscriptItem }) {
     <article className={`message-card ${item.kind}`}>
       <div className="message-meta">
         <span>{item.title ?? labelForKind(item.kind)}</span>
-        {item.status && <small>{item.status}</small>}
+        {(item.status || item.truncated) && <small>{item.truncated ? "visible output truncated" : item.status}</small>}
       </div>
       <div className="message-body">{looksLikeCode(text) ? <pre>{text}</pre> : <p>{text}</p>}</div>
       <div className="message-actions">
@@ -1041,6 +1048,8 @@ function Segmented({ values, selected }: { values: string[]; selected: string })
 
 function ApprovalModal({ approval }: { approval: PendingApproval }) {
   const [busy, setBusy] = useState(false);
+  const waitingForDiff = Boolean(approval.diffMissing);
+  const networkLabel = approval.networkHost ? `${approval.networkProtocol ?? "network"}://${approval.networkHost}` : null;
   async function decide(decision: "accept" | "acceptForSession" | "decline" | "cancel") {
     setBusy(true);
     try {
@@ -1057,9 +1066,17 @@ function ApprovalModal({ approval }: { approval: PendingApproval }) {
           <strong>{approval.title}</strong>
           <span>{approval.cwd ?? approval.grantRoot ?? approval.threadId}</span>
         </header>
+        {networkLabel && (
+          <div className="network-approval">
+            <strong>{networkLabel}</strong>
+            <span>Codex is requesting managed network access for this destination.</span>
+          </div>
+        )}
         {approval.reason && <p>{approval.reason}</p>}
         {approval.command && <pre className="approval-command">{approval.command}</pre>}
-        {!approval.command && <pre className="approval-command">{JSON.stringify(approval.params, null, 2)}</pre>}
+        {approval.diff && <pre className="approval-command">{approval.diff}</pre>}
+        {waitingForDiff && <p className="approval-warning">Waiting for the file diff before approval is allowed.</p>}
+        {!approval.command && !approval.diff && !waitingForDiff && <pre className="approval-command">{JSON.stringify(approval.params, null, 2)}</pre>}
         <div className="approval-actions">
           <button onClick={() => void decide("decline")} disabled={busy}>
             Decline
@@ -1067,10 +1084,10 @@ function ApprovalModal({ approval }: { approval: PendingApproval }) {
           <button onClick={() => void decide("cancel")} disabled={busy}>
             Cancel turn
           </button>
-          <button onClick={() => void decide("acceptForSession")} disabled={busy}>
+          <button onClick={() => void decide("acceptForSession")} disabled={busy || waitingForDiff}>
             Allow session
           </button>
-          <button className="approve-button" onClick={() => void decide("accept")} disabled={busy}>
+          <button className="approve-button" onClick={() => void decide("accept")} disabled={busy || waitingForDiff}>
             Approve once
           </button>
         </div>
@@ -1100,6 +1117,8 @@ function reduceEvents(prior: ViewState, events: ClientEvent[]): ViewState {
       next = { ...next, approvals: next.approvals.filter((item) => item.requestId !== event.requestId) };
     } else if (event.type === "account" && next.snapshot) {
       next = { ...next, snapshot: { ...next.snapshot, account: event.account } };
+    } else if (event.type === "active-turns") {
+      next = { ...next, activeTurns: event.activeTurns, snapshot: next.snapshot ? { ...next.snapshot, activeTurns: event.activeTurns } : next.snapshot };
     } else if (event.type === "error") {
       next = { ...next, error: event.message };
     }
@@ -1113,11 +1132,15 @@ function appendTranscript(items: TranscriptItem[], item: TranscriptItem): Transc
     return [...items, item].slice(-500);
   }
   const copy = [...items];
+  const combined = `${copy[index].text}${item.text}`;
+  const limit = item.kind === "command" ? 24_000 : 120_000;
+  const truncated = combined.length > limit || copy[index].truncated || item.truncated;
   copy[index] = {
     ...copy[index],
-    text: `${copy[index].text}${item.text}`,
+    text: truncated ? combined.slice(-limit) : combined,
     status: item.status,
-    createdAt: item.createdAt
+    createdAt: item.createdAt,
+    truncated
   };
   return copy.slice(-500);
 }

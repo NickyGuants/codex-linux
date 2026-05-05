@@ -55,6 +55,14 @@ export class ProjectStore {
     return project;
   }
 
+  async activate(projectId: string): Promise<ProjectRecord> {
+    const project = this.get(projectId);
+    project.lastOpenedAt = Date.now();
+    this.state.activeProjectId = project.id;
+    await this.save();
+    return project;
+  }
+
   async setTrust(projectId: string, trust: ProjectTrust): Promise<ProjectRecord> {
     const project = this.get(projectId);
     project.trust = trust;

@@ -4,6 +4,7 @@ const api = {
   getSnapshot: () => ipcRenderer.invoke("codex:getSnapshot"),
   openProject: () => ipcRenderer.invoke("codex:openProject"),
   trustProject: (projectId, trust) => ipcRenderer.invoke("codex:trustProject", projectId, trust),
+  activateProject: (projectId) => ipcRenderer.invoke("codex:activateProject", projectId),
   listThreads: (projectId, archived) => ipcRenderer.invoke("codex:listThreads", projectId, archived),
   startThread: (projectId) => ipcRenderer.invoke("codex:startThread", projectId),
   resumeThread: (threadId, projectId) => ipcRenderer.invoke("codex:resumeThread", threadId, projectId),

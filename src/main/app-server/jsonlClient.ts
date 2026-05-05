@@ -11,6 +11,7 @@ type PendingRequest = {
   payload: unknown;
   sideEffecting: boolean;
   attempts: number;
+  timeout: NodeJS.Timeout;
 };
 
 type ServerResponse = {
@@ -27,6 +28,7 @@ export type JsonlClientEvents = {
   notification: [ServerNotification | { method: string; params?: unknown }];
   serverRequest: [ServerRequest | { id: string | number; method: string; params?: unknown }];
   stderr: [string];
+  error: [Error];
   exit: [number | null, NodeJS.Signals | null];
 };
 
@@ -60,13 +62,15 @@ export class AppServerJsonlClient extends EventEmitter<JsonlClientEvents> {
     const lines = readline.createInterface({ input: child.stdout });
     lines.on("line", (line) => this.handleLine(line));
     child.stderr.on("data", (chunk: Buffer) => this.emit("stderr", chunk.toString("utf8")));
+    child.on("error", (error) => {
+      this.emit("error", error);
+      this.rejectAll(new Error(`App Server process error: ${error.message}`));
+      this.child = null;
+    });
     child.on("exit", (code, signal) => {
       this.emit("exit", code, signal);
       this.child = null;
-      for (const pending of this.pending.values()) {
-        pending.reject(new Error(`App Server exited before ${pending.method} completed`));
-      }
-      this.pending.clear();
+      this.rejectAll(new Error("App Server exited before request completed"));
     });
   }
 
@@ -93,7 +97,12 @@ export class AppServerJsonlClient extends EventEmitter<JsonlClientEvents> {
     const id = this.nextId++;
     const payload = params === undefined ? { id, method } : { id, method, params };
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject, method, payload, sideEffecting, attempts: 0 });
+      const timeout = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`${method} timed out`));
+      }, timeoutFor(method, sideEffecting));
+      timeout.unref();
+      this.pending.set(id, { resolve, reject, method, payload, sideEffecting, attempts: 0, timeout });
       this.write(payload);
     });
   }
@@ -188,10 +197,27 @@ export class AppServerJsonlClient extends EventEmitter<JsonlClientEvents> {
         return;
       }
       this.pending.delete(response.id);
+      clearTimeout(pending.timeout);
       pending.reject(new Error(`${response.error.code}: ${response.error.message}`));
       return;
     }
     this.pending.delete(response.id);
+    clearTimeout(pending.timeout);
     pending.resolve(response.result);
   }
+
+  private rejectAll(error: Error): void {
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timeout);
+      pending.reject(new Error(`${error.message}: ${pending.method}`));
+    }
+    this.pending.clear();
+  }
+}
+
+function timeoutFor(method: string, sideEffecting: boolean): number {
+  if (method === "initialize") return 15_000;
+  if (method.startsWith("account/login")) return 120_000;
+  if (sideEffecting) return 60_000;
+  return 30_000;
 }

@@ -1059,6 +1059,23 @@ input {
   color: var(--muted);
 }
 
+.network-approval {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid #31506a;
+  border-radius: 8px;
+  background: #1d2a33;
+}
+
+.network-approval span {
+  color: #b8d9ef;
+}
+
+.approval-warning {
+  color: #ffd08a !important;
+}
+
 .approval-command {
   max-height: 280px;
   padding: 12px;
