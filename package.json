@@ -17,6 +17,7 @@
     "fetch:codex:host": "node scripts/fetch-codex.mjs --target host --out resources/codex",
     "fetch:codex:linux:x64": "node scripts/fetch-codex.mjs --target linux-x64 --out resources/codex",
     "fetch:codex:linux:arm64": "node scripts/fetch-codex.mjs --target linux-arm64 --out resources/codex",
+    "assert:codex:version": "node scripts/assert-codex-version.mjs resources/codex",
     "generate:types": "resources/codex app-server generate-ts --out ./src/protocol/generated && resources/codex app-server generate-json-schema --out ./schemas"
   },
   "dependencies": {

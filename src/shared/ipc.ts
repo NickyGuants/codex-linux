@@ -138,7 +138,7 @@ export type CodexDesktopApi = {
   startThread(projectId: string): Promise<{ threadId: string; thread: unknown }>;
   resumeThread(threadId: string, projectId: string): Promise<unknown>;
   startTurn(input: StartTurnInput): Promise<{ threadId: string; turn: unknown }>;
-  interruptTurn(threadId: string, turnId?: string): Promise<void>;
+  interruptTurn(threadId: string): Promise<void>;
   approveRequest(requestId: number | string, decision: ApprovalDecision): Promise<void>;
   archiveThread(threadId: string): Promise<void>;
   unarchiveThread(threadId: string): Promise<void>;

@@ -406,15 +406,15 @@ function Sidebar({
           <MessageSquare size={16} />
           New chat
         </button>
-        <button>
+        <button disabled title="Coming soon">
           <Search size={16} />
           Search
         </button>
-        <button>
+        <button disabled title="Coming soon">
           <Package size={16} />
           Plugins
         </button>
-        <button>
+        <button disabled title="Coming soon">
           <Clock3 size={16} />
           Automations
         </button>
@@ -424,7 +424,7 @@ function Sidebar({
         <div className="sidebar-heading">
           <span>Projects</span>
           <div>
-            <button className="mini-icon" title="Refresh">
+            <button className="mini-icon" title="Coming soon" disabled>
               <RefreshCcw size={13} />
             </button>
             <button className="mini-icon" title="Filter" onClick={onToggleArchived}>
@@ -545,16 +545,16 @@ function Composer({
               </button>
               {plusOpen && (
                 <div className="floating-menu plus-menu">
-                  <button>
+                  <button disabled>
                     <Paperclip size={15} />
                     Add photos & files
                   </button>
-                  <button>
+                  <button disabled>
                     <SlidersHorizontal size={15} />
                     Plan mode
                     <span className="switch off" />
                   </button>
-                  <button>
+                  <button disabled>
                     <Package size={15} />
                     Plugins
                     <ChevronRight size={14} />
@@ -579,25 +579,25 @@ function Composer({
                 <div className="floating-menu model-menu">
                   <span className="menu-label">Intelligence</span>
                   {["Low", "Medium", "High", "Extra High"].map((item) => (
-                    <button key={item}>
+                    <button key={item} disabled>
                       {item}
                       {item === "High" && <Check size={14} />}
                     </button>
                   ))}
                   <div className="menu-separator" />
-                  <button>
+                  <button disabled>
                     <Zap size={14} />
                     GPT-5.5
                     <ChevronRight size={14} />
                   </button>
-                  <button>
+                  <button disabled>
                     Speed
                     <ChevronRight size={14} />
                   </button>
                 </div>
               )}
             </div>
-            <button className="ghost-icon">
+            <button className="ghost-icon" disabled title="Coming soon">
               <Mic size={15} />
             </button>
             <button className="send-round" onClick={running ? onInterrupt : onSend} disabled={!running && (busy || !value.trim())}>
@@ -857,7 +857,7 @@ function SettingsContent({
         <SettingGroup title="Workspace Dependencies">
           <SettingRow title="Current version" text="Bundled Codex dependency" control={<Pill>{snapshot?.binary?.version ?? "Missing"}</Pill>} />
           <SettingRow title="Codex dependencies" text="Allow Codex to expose bundled Node.js and Python tools" control={<Switch on />} />
-          <SettingRow title="Diagnose issues" text="Checks the current bundle and records diagnostic logs" control={<button>Diagnose</button>} />
+          <SettingRow title="Diagnose issues" text="Checks the current bundle and records diagnostic logs" control={<button disabled>Diagnose</button>} />
         </SettingGroup>
       </SettingsPage>
     );
@@ -887,7 +887,7 @@ function SettingsContent({
       <SettingsPage title="MCP servers" subtitle="Connect external tools and data sources.">
         <SettingGroup title="Servers">
           <SettingRow title="Configured servers" text="Read current MCP status through App Server" control={<button onClick={onListMcp}>Refresh</button>} />
-          <SettingRow title="No MCP servers connected" control={<button>Add server</button>} />
+          <SettingRow title="No MCP servers connected" control={<button disabled>Add server</button>} />
         </SettingGroup>
       </SettingsPage>
     );
@@ -950,7 +950,7 @@ function SettingsContent({
           <UsageRow title="Weekly usage limit" text="Resets weekly" value="100% left" />
         </SettingGroup>
         <SettingGroup title="Credit">
-          <SettingRow title="0 credit remaining" text="Use credit to send messages when you reach usage limits." control={<button>Purchase</button>} />
+          <SettingRow title="0 credit remaining" text="Use credit to send messages when you reach usage limits." control={<button disabled>Purchase</button>} />
         </SettingGroup>
       </SettingsPage>
     );
@@ -1027,7 +1027,7 @@ function Choice({ selected, icon, title, text }: { selected?: boolean; icon: Rea
 }
 
 function Switch({ on = false }: { on?: boolean }) {
-  return <span className={on ? "switch on" : "switch"} />;
+  return <span className={on ? "switch on read-only" : "switch read-only"} title="Read-only preview" />;
 }
 
 function Pill({ children }: { children: ReactNode }) {

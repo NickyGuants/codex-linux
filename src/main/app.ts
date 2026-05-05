@@ -6,6 +6,7 @@ import { ProjectStore } from "./state/projectStore.js";
 import { OutputLogStore } from "./state/outputLogs.js";
 import { resolveCodexBinary } from "./security/binaryResolver.js";
 import { checkSandboxHealth } from "./security/sandboxDiagnostics.js";
+import { isAllowedAuthUrl } from "./security/urlAllowlist.js";
 import type {
   AccountState,
   AppServerStatus,
@@ -261,16 +262,18 @@ export class CodexDesktopApp {
 
   private async startServer(): Promise<void> {
     this.setServer({ state: "starting", message: "Resolving Codex binary" });
+    let client: AppServerJsonlClient | null = null;
     try {
       this.binary = await resolveCodexBinary(this.projects.active()?.path);
       this.emit({ type: "binary", binary: this.binary });
       this.sandbox = await checkSandboxHealth(this.binary.path);
       this.emit({ type: "sandbox", sandbox: this.sandbox });
-      this.client = new AppServerJsonlClient(this.binary.path, os.homedir());
-      this.attachClient(this.client);
-      this.client.start();
+      client = new AppServerJsonlClient(this.binary.path, os.homedir());
+      this.client = client;
+      this.attachClient(client);
+      client.start();
       this.setServer({ state: "starting", message: "Initializing App Server" });
-      await this.client.initialize();
+      await client.initialize();
       this.setServer(this.sandbox.status === "degraded" ? { state: "degraded", message: "Sandbox degraded" } : { state: "ready" });
       if (this.stableTimer) {
         clearTimeout(this.stableTimer);
@@ -285,6 +288,12 @@ export class CodexDesktopApp {
         await this.listThreads(active.id).catch((error) => this.emitError((error as Error).message));
       }
     } catch (error) {
+      if (client) {
+        if (this.client === client) {
+          this.client = null;
+        }
+        await client.stop().catch(() => {});
+      }
       this.setServer({ state: "crashed", message: (error as Error).message });
     }
   }
@@ -306,11 +315,28 @@ export class CodexDesktopApp {
     });
     client.on("error", (error) => {
       this.emitError(`App Server process error: ${error.message}`);
-    });
-    client.on("exit", (code, signal) => {
       if (this.client === client) {
         this.client = null;
+        if (this.stableTimer) {
+          clearTimeout(this.stableTimer);
+          this.stableTimer = null;
+        }
+        if (this.activeTurns.size > 0) {
+          this.activeTurns.clear();
+          this.emit({ type: "active-turns", activeTurns: {} });
+        }
+        this.setServer({ state: "crashed", message: error.message });
+        if (!this.shuttingDown && this.restartAttempts < 1) {
+          this.restartAttempts += 1;
+          setTimeout(() => void this.startServer(), 1000).unref();
+        }
       }
+    });
+    client.on("exit", (code, signal) => {
+      if (this.client !== client) {
+        return;
+      }
+      this.client = null;
       if (this.stableTimer) {
         clearTimeout(this.stableTimer);
         this.stableTimer = null;
@@ -624,15 +650,6 @@ function extractUrl(raw: unknown): string | null {
     }
   }
   return null;
-}
-
-function isAllowedAuthUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && /(^|\.)openai\.com$|(^|\.)auth0\.com$/.test(url.hostname);
-  } catch {
-    return false;
-  }
 }
 
 function redact(value: string): string {

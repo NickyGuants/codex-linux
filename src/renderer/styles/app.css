@@ -54,7 +54,7 @@ button {
 
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.45;
+  opacity: 0.5;
 }
 
 textarea,
@@ -651,6 +651,12 @@ input {
 
 .switch.on::after {
   transform: translateX(14px);
+}
+
+.switch.read-only {
+  outline: 1px solid #676767;
+  outline-offset: 1px;
+  filter: saturate(0.35);
 }
 
 .mac-error,

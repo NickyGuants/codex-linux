@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CodexDesktopApp } from "./app.js";
 import { registerIpc } from "./ipc/register.js";
+import { isAllowedExternalUrl } from "./security/urlAllowlist.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const desktopApp = new CodexDesktopApp();
@@ -54,7 +55,7 @@ function createWindow(): void {
   desktopApp.registerWindow(window);
 
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedAppUrl(url)) {
+    if (isAllowedExternalUrl(url)) {
       void shell.openExternal(url);
     }
     return { action: "deny" };
@@ -79,14 +80,5 @@ function createWindow(): void {
           app.exit(1);
         });
     });
-  }
-}
-
-function isAllowedAppUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && /(^|\.)((openai|auth0)\.com|developers\.openai\.com|help\.openai\.com|platform\.openai\.com|chatgpt\.com)$/.test(url.hostname);
-  } catch {
-    return false;
   }
 }

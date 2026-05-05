@@ -10,6 +10,10 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      CODEX_RELEASE_TAG: rust-v0.128.0
+      EXPECTED_CODEX_VERSION: "0.128.0"
+      EXPECTED_CODEX_SHA256: "886b85e6118c0b43234437ca007fbe923611a53b103d00e0d3ae74aefb20e23a"
 
     steps:
       - name: Checkout
@@ -28,6 +32,9 @@ jobs:
 
       - name: Fetch tested Codex binary
         run: pnpm fetch:codex:host
+
+      - name: Assert Codex version
+        run: pnpm assert:codex:version
 
       - name: Typecheck
         run: pnpm typecheck

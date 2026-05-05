@@ -22,7 +22,9 @@ pnpm package
 
 The app does not resolve `codex` from `PATH` and does not use a local system install. `resources/codex` must be a managed binary fetched by `scripts/fetch-codex.mjs` from `openai/codex` release artifacts.
 
-For development, the fetch script records the downloaded archive SHA-256. Release CI must pin `CODEX_RELEASE_TAG` and verify the expected SHA-256 or a signed release attestation before publishing packages.
+For development, the fetch script records the downloaded archive SHA-256. For pinned builds, set `CODEX_RELEASE_TAG` and `EXPECTED_CODEX_SHA256`; the fetch script fails closed when the downloaded archive hash does not match.
+
+Release packaging must set `REQUIRE_CODEX_SHA256=1` and verify either a pinned SHA-256 or a signed release attestation before publishing `.deb`, `.rpm`, AppImage, or tarball artifacts.
 
 ## Verification
 
@@ -40,3 +42,22 @@ pnpm smoke:app-server
 - Trusted projects use workspace write with on-request approvals by default.
 - Full access is disabled unless the project is trusted and sandbox health is confirmed.
 - Renderer IPC is allowlisted and runtime-validated in the main process.
+
+## Protocol support status
+
+Supported server-initiated requests:
+
+- `item/commandExecution/requestApproval`
+- `item/fileChange/requestApproval`
+- `execCommandApproval`
+- `applyPatchApproval`
+
+Unsupported server-initiated requests fail closed with `-32601` until implemented:
+
+- `item/permissions/requestApproval`
+- `item/tool/requestUserInput`
+- `mcpServer/elicitation/request`
+- `item/tool/call`
+- `account/chatgptAuthTokens/refresh`
+
+Some Mac-style UI controls are intentionally disabled or read-only previews until their backing App Server capability and config write path are implemented.

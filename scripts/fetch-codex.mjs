@@ -16,6 +16,11 @@ const args = parseArgs(process.argv.slice(2));
 const target = args.target ?? "host";
 const out = path.resolve(args.out ?? "resources/codex");
 const releaseTag = args.tag ?? process.env.CODEX_RELEASE_TAG ?? "latest";
+const expectedSha256 = args.sha256 ?? process.env.EXPECTED_CODEX_SHA256 ?? null;
+const requireSha256 = process.env.REQUIRE_CODEX_SHA256 === "1";
+if (!expectedSha256 && requireSha256) {
+  throw new Error("EXPECTED_CODEX_SHA256 is required when REQUIRE_CODEX_SHA256=1");
+}
 
 const targets = {
   "linux-x64": "codex-x86_64-unknown-linux-musl.tar.gz",
@@ -41,6 +46,9 @@ const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "codex-download-"));
 const archive = path.join(tempDir, assetName);
 await download(asset.browser_download_url, archive);
 const sha256 = await hashFile(archive);
+if (expectedSha256 && sha256.toLowerCase() !== expectedSha256.toLowerCase().replace(/^sha256:/i, "")) {
+  throw new Error(`SHA-256 mismatch for ${assetName}: expected ${expectedSha256}, got ${sha256}`);
+}
 
 const sigstoreAsset = release.assets.find((candidate) => candidate.name === assetName.replace(/\.tar\.gz$/, ".sigstore"));
 if (sigstoreAsset) {

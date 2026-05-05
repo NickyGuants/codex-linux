@@ -24,6 +24,13 @@ type ServerResponse = {
   };
 };
 
+type RequestTimeouts = {
+  initializeMs: number;
+  loginMs: number;
+  sideEffectingMs: number;
+  defaultMs: number;
+};
+
 export type JsonlClientEvents = {
   notification: [ServerNotification | { method: string; params?: unknown }];
   serverRequest: [ServerRequest | { id: string | number; method: string; params?: unknown }];
@@ -39,7 +46,8 @@ export class AppServerJsonlClient extends EventEmitter<JsonlClientEvents> {
 
   constructor(
     private readonly binaryPath: string,
-    private readonly cwd: string = os.homedir()
+    private readonly cwd: string = os.homedir(),
+    private readonly requestTimeouts: Partial<RequestTimeouts> = {}
   ) {
     super();
   }
@@ -97,11 +105,7 @@ export class AppServerJsonlClient extends EventEmitter<JsonlClientEvents> {
     const id = this.nextId++;
     const payload = params === undefined ? { id, method } : { id, method, params };
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`${method} timed out`));
-      }, timeoutFor(method, sideEffecting));
-      timeout.unref();
+      const timeout = this.createTimeout(id, method, sideEffecting, reject);
       this.pending.set(id, { resolve, reject, method, payload, sideEffecting, attempts: 0, timeout });
       this.write(payload);
     });
@@ -187,13 +191,7 @@ export class AppServerJsonlClient extends EventEmitter<JsonlClientEvents> {
     }
     if (response.error) {
       if (response.error.code === -32001 && !pending.sideEffecting && pending.attempts < 3) {
-        pending.attempts += 1;
-        const retryMs = 100 * 2 ** pending.attempts + Math.floor(Math.random() * 100);
-        setTimeout(() => {
-          if (this.child) {
-            this.write(pending.payload);
-          }
-        }, retryMs);
+        this.retryLater(response.id, pending);
         return;
       }
       this.pending.delete(response.id);
@@ -206,6 +204,37 @@ export class AppServerJsonlClient extends EventEmitter<JsonlClientEvents> {
     pending.resolve(response.result);
   }
 
+  private createTimeout(id: string | number, method: string, sideEffecting: boolean, reject: (error: Error) => void): NodeJS.Timeout {
+    const timeout = setTimeout(() => {
+      this.pending.delete(id);
+      reject(new Error(`${method} timed out`));
+    }, timeoutFor(method, sideEffecting, this.requestTimeouts));
+    timeout.unref();
+    return timeout;
+  }
+
+  private retryLater(oldId: string | number, pending: PendingRequest): void {
+    this.pending.delete(oldId);
+    clearTimeout(pending.timeout);
+    pending.attempts += 1;
+    const retryMs = 100 * 2 ** pending.attempts + Math.floor(Math.random() * 100);
+    const retryTimer = setTimeout(() => {
+      this.pending.delete(oldId);
+      if (!this.child) {
+        pending.reject(new Error(`App Server is not running: ${pending.method}`));
+        return;
+      }
+      const id = this.nextId++;
+      const payload = withRequestId(pending.payload, id);
+      const timeout = this.createTimeout(id, pending.method, pending.sideEffecting, pending.reject);
+      this.pending.set(id, { ...pending, payload, timeout });
+      this.write(payload);
+    }, retryMs);
+    retryTimer.unref();
+    pending.timeout = retryTimer;
+    this.pending.set(oldId, pending);
+  }
+
   private rejectAll(error: Error): void {
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timeout);
@@ -215,9 +244,16 @@ export class AppServerJsonlClient extends EventEmitter<JsonlClientEvents> {
   }
 }
 
-function timeoutFor(method: string, sideEffecting: boolean): number {
-  if (method === "initialize") return 15_000;
-  if (method.startsWith("account/login")) return 120_000;
-  if (sideEffecting) return 60_000;
-  return 30_000;
+function timeoutFor(method: string, sideEffecting: boolean, overrides: Partial<RequestTimeouts>): number {
+  if (method === "initialize") return overrides.initializeMs ?? 15_000;
+  if (method.startsWith("account/login")) return overrides.loginMs ?? 120_000;
+  if (sideEffecting) return overrides.sideEffectingMs ?? 60_000;
+  return overrides.defaultMs ?? 30_000;
+}
+
+function withRequestId(payload: unknown, id: string | number): unknown {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Invalid retry payload");
+  }
+  return { ...(payload as Record<string, unknown>), id };
 }
